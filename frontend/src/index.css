@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: 'TT Norms Pro';
+  src: url('/fonts/tt-norms-pro-regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'TT Norms Pro';
+  src: url('/fonts/tt-norms-pro-semibold.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --font-sans: "TT Norms Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+
+  /* Premium Fintech Theme (Halo spec) */
+  --color-background: #F5F5F5;
+  --color-foreground: #000000;
+
+  --color-card: #ffffff;
+  --color-card-foreground: #000000;
+
+  --color-popover: #ffffff;
+  --color-popover-foreground: #000000;
+
+  /* Vibrant Brand Palette */
+  --color-brand-purple: #000000;
+  --color-brand-blue: #2B2644;
+  --color-brand-cyan: #F5F5F5;
+  --color-brand-mint: #97FBD1;
+  --color-brand-pink: #F6A4EC;
+
+  /* System Primary */
+  --color-primary: #000000;
+  --color-primary-foreground: #ffffff;
+
+  --color-secondary: #F5F5F5;
+  --color-secondary-foreground: #000000;
+
+  --color-muted: #F5F5F5;
+  --color-muted-foreground: #000000;
+
+  --color-accent: #F5F5F5;
+  --color-accent-foreground: #000000;
+
+  --color-destructive: #df1b41;
+  --color-destructive-foreground: #ffffff;
+
+  --color-border: #E5E5E5;
+  --color-input: #E5E5E5;
+  --color-ring: #000000;
+
+  /* Chart Colors */
+  --color-chart-1: #000000; 
+  --color-chart-2: #2B2644; 
+  --color-chart-3: #97FBD1;
+  --color-chart-4: #F6A4EC;
+  --color-chart-5: #E5E5E5;
+
+  --color-sidebar: #ffffff;
+  --color-sidebar-foreground: #000000;
+  --color-sidebar-primary: #000000;
+  --color-sidebar-primary-foreground: #ffffff;
+  --color-sidebar-accent: #F5F5F5;
+  --color-sidebar-accent-foreground: #000000;
+  --color-sidebar-border: #E5E5E5;
+  --color-sidebar-ring: #000000;
+
+  --radius-lg: 1rem;
+  --radius-md: 0.75rem;
+  --radius-sm: 0.5rem;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    @apply text-[#000000] tracking-tight;
+  }
+
+  p {
+    @apply text-[rgba(0,0,0,0.7)];
+  }
+}
+
+@layer utilities {
+  .halo-card {
+    @apply bg-white rounded-2xl transition-all duration-300;
+    border: 1px solid var(--color-border);
+  }
+
+  .halo-card:hover {
+    transform: translateY(-2px);
+  }
+
+  .halo-button {
+    @apply bg-black text-white rounded-full font-medium transition-colors duration-200 px-6 py-2.5;
+  }
+
+  .halo-button:hover {
+    @apply bg-gray-800;
+  }
+
+  /* Force Recharts axis text to slate */
+  .recharts-cartesian-axis-tick-value {
+    fill: rgba(0,0,0,0.7);
+  }
+}
