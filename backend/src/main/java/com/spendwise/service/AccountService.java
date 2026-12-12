@@ -5,6 +5,7 @@ import com.spendwise.model.entity.Account;
 import com.spendwise.model.entity.AccountType;
 import com.spendwise.model.entity.User;
 import com.spendwise.repository.AccountRepository;
+import com.spendwise.repository.JournalLineRepository;
 import com.spendwise.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,6 +24,7 @@ import java.util.UUID;
 public class AccountService {
 
     private final AccountRepository accountRepository;
+    private final JournalLineRepository journalLineRepository;
     private final UserRepository userRepository;
 
     /**
@@ -101,6 +103,28 @@ public class AccountService {
                 .build();
 
         return accountRepository.save(account);
+    }
+
+    /**
+     * Deletes a custom account that has no ledger postings.
+     */
+    @Transactional
+    public void deleteAccount(UUID userId, UUID accountId) {
+        Account account = accountRepository.findById(accountId)
+                .orElseThrow(() -> new ResourceNotFoundException("Account", "id", accountId));
+
+        if (!account.getUser().getId().equals(userId)) {
+            throw new IllegalArgumentException("Account does not belong to user");
+        }
+        if (Boolean.TRUE.equals(account.getIsDefault())) {
+            throw new IllegalArgumentException("Default system accounts cannot be deleted");
+        }
+        if (journalLineRepository.existsByAccountId(accountId)) {
+            throw new IllegalArgumentException("Accounts with ledger history cannot be deleted");
+        }
+
+        accountRepository.delete(account);
+        log.info("Deleted unused account {} ({}) for user {}", account.getName(), accountId, userId);
     }
 
     private Account buildAccount(User user, String name, AccountType type, boolean isDefault) {

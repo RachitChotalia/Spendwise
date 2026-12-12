@@ -1,25 +1,9 @@
 @import "tailwindcss";
 
-@font-face {
-  font-family: 'TT Norms Pro';
-  src: url('/fonts/tt-norms-pro-regular.woff2') format('woff2');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'TT Norms Pro';
-  src: url('/fonts/tt-norms-pro-semibold.woff2') format('woff2');
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-
 @custom-variant dark (&:is(.dark *));
 
 @theme {
-  --font-sans: "TT Norms Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: "JetBrains Mono", SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
 
   /* Premium Fintech Theme (Halo spec) */
@@ -35,6 +19,8 @@
   /* Vibrant Brand Palette */
   --color-brand-purple: #000000;
   --color-brand-blue: #2B2644;
+  --color-brand-lavender: #EAE4FA;
+  --color-brand-iris: #6E62C6;
   --color-brand-cyan: #F5F5F5;
   --color-brand-mint: #97FBD1;
   --color-brand-pink: #F6A4EC;
@@ -107,6 +93,7 @@
 
   .halo-card:hover {
     transform: translateY(-2px);
+    border-color: #D8D1F5;
   }
 
   .halo-button {

@@ -22,11 +22,11 @@ export default function KpiCards() {
 
   return (
     <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-      <div className="halo-card p-6 flex flex-col justify-between">
+      <div className="halo-card p-6 flex flex-col justify-between bg-gradient-to-br from-white via-white to-[#F4F0FC] border-[#E6E0F8]">
         <div className="flex flex-row items-center justify-between space-y-0 pb-4">
           <h3 className="text-[14px] font-semibold text-[rgba(0,0,0,0.7)]">Total Balance</h3>
-          <div className="h-8 w-8 rounded-full bg-[#F5F5F5] flex items-center justify-center">
-            <Wallet className="h-4 w-4 text-[#000000]" />
+          <div className="h-8 w-8 rounded-full bg-[#EFEBF9] flex items-center justify-center">
+            <Wallet className="h-4 w-4 text-[#5E52B2]" />
           </div>
         </div>
         <div>
@@ -88,17 +88,17 @@ export default function KpiCards() {
       <div className="halo-card p-6 flex flex-col justify-between">
         <div className="flex flex-row items-center justify-between space-y-0 pb-4">
           <h3 className="text-[14px] font-semibold text-[rgba(0,0,0,0.7)]">Savings Rate</h3>
-          <div className="h-8 w-8 rounded-full bg-[#F5F5F5] flex items-center justify-center">
-            <PiggyBank className="h-4 w-4 text-[#000000]" />
+          <div className="h-8 w-8 rounded-full bg-[#EFEBF9] flex items-center justify-center">
+            <PiggyBank className="h-4 w-4 text-[#5E52B2]" />
           </div>
         </div>
         <div>
           <div className="text-[28px] font-bold text-[#000000] font-mono tracking-tight" style={{ animation: 'countUp 0.8s ease-out forwards' }}>
             {data?.savingsRate || 0}%
           </div>
-          <div className="w-full bg-[#F5F5F5] rounded-full h-1.5 mt-3 overflow-hidden">
+          <div className="w-full bg-[#EFEBF9] rounded-full h-1.5 mt-3 overflow-hidden">
             <div 
-              className="bg-[#000000] h-full rounded-full" 
+              className="bg-[#5E52B2] h-full rounded-full" 
               style={{ width: `${data?.savingsRate || 0}%`, transition: 'width 1s ease-out' }}
             />
           </div>

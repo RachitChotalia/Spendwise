@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Response representing a persisted journal entry with its lines.
+ * Response representing a persisted journal entry with its lines and reversal metadata.
  */
 public record TransactionResponse(
         UUID id,
@@ -16,6 +16,9 @@ public record TransactionResponse(
         String categoryName,
         UUID categoryId,
         Instant createdAt,
+        boolean reversed,
+        boolean reversal,
+        UUID linkedEntryId,
         List<LineItemResponse> lines
 ) {
     public record LineItemResponse(

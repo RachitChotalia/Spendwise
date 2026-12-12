@@ -3,7 +3,9 @@ package com.spendwise.service;
 import com.spendwise.exception.ResourceNotFoundException;
 import com.spendwise.model.entity.Category;
 import com.spendwise.model.entity.User;
+import com.spendwise.repository.BudgetRepository;
 import com.spendwise.repository.CategoryRepository;
+import com.spendwise.repository.JournalEntryRepository;
 import com.spendwise.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,23 +25,14 @@ public class CategoryService {
 
     private final CategoryRepository categoryRepository;
     private final UserRepository userRepository;
+    private final JournalEntryRepository journalEntryRepository;
+    private final BudgetRepository budgetRepository;
 
-    /**
-     * Returns all categories for the given user.
-     *
-     * @param userId the owner's UUID
-     * @return list of categories ordered by name
-     */
     @Transactional(readOnly = true)
     public List<Category> getCategoriesForUser(UUID userId) {
-        return categoryRepository.findAllByUserIdOrderByNameAsc(userId);
+        return categoryRepository.findAllByUserIdAndArchivedFalseOrderByNameAsc(userId);
     }
 
-    /**
-     * Seeds default categories for a newly registered user.
-     *
-     * @param userId the new user's UUID
-     */
     @Transactional
     public void seedDefaultCategories(UUID userId) {
         User user = userRepository.findById(userId)
@@ -67,32 +60,52 @@ public class CategoryService {
         log.info("Seeded {} default categories for user {}", defaults.size(), userId);
     }
 
-    /**
-     * Creates a custom category for a user.
-     *
-     * @param userId the owner's UUID
-     * @param name   category name
-     * @param icon   optional icon identifier
-     * @param color  optional hex color code
-     * @return the created category
-     */
     @Transactional
     public Category createCategory(UUID userId, String name, String icon, String color) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
 
-        if (categoryRepository.existsByUserIdAndName(userId, name)) {
-            throw new IllegalArgumentException("Category already exists: " + name);
+        String trimmed = name != null ? name.trim() : "";
+        if (trimmed.isEmpty()) {
+            throw new IllegalArgumentException("Category name cannot be empty");
+        }
+        if (categoryRepository.existsByUserIdAndNameAndArchivedFalse(userId, trimmed)) {
+            throw new IllegalArgumentException("Category already exists: " + trimmed);
         }
 
         Category category = Category.builder()
                 .user(user)
-                .name(name)
+                .name(trimmed)
                 .icon(icon)
                 .color(color)
+                .archived(false)
                 .build();
 
         return categoryRepository.save(category);
+    }
+
+    /**
+     * Removes a category for the user.
+     * Deletes any associated budgets. If immutable journal entries reference this category,
+     * archives it softly to preserve ledger audit integrity; otherwise hard-deletes it.
+     */
+    @Transactional
+    public void deleteCategory(UUID userId, UUID categoryId) {
+        Category category = categoryRepository.findByIdAndUserIdAndArchivedFalse(categoryId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Category", "id", categoryId));
+
+        budgetRepository.deleteAllByCategoryId(categoryId);
+
+        if (journalEntryRepository.existsByCategoryId(categoryId)) {
+            category.setArchived(true);
+            categoryRepository.save(category);
+            log.info("Archived category {} ({}) for user {} because ledger entries reference it",
+                    category.getName(), categoryId, userId);
+        } else {
+            categoryRepository.delete(category);
+            log.info("Deleted unused category {} ({}) for user {}",
+                    category.getName(), categoryId, userId);
+        }
     }
 
     private Category buildCategory(User user, String name, String icon, String color) {
@@ -101,6 +114,7 @@ public class CategoryService {
                 .name(name)
                 .icon(icon)
                 .color(color)
+                .archived(false)
                 .build();
     }
 }

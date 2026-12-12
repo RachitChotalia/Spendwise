@@ -13,4 +13,6 @@ public interface JournalLineRepository extends JpaRepository<JournalLine, UUID> 
     List<JournalLine> findAllByJournalEntryId(UUID journalEntryId);
 
     List<JournalLine> findAllByAccountId(UUID accountId);
+
+    boolean existsByAccountId(UUID accountId);
 }

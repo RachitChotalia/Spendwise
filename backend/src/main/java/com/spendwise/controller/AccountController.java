@@ -57,6 +57,15 @@ public class AccountController {
         return ResponseEntity.status(HttpStatus.CREATED).body(toDto(account));
     }
 
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteAccount(
+            @AuthenticationPrincipal UUID userId,
+            @PathVariable UUID id) {
+
+        accountService.deleteAccount(userId, id);
+        return ResponseEntity.noContent().build();
+    }
+
     private static AccountDto toDto(Account a) {
         return new AccountDto(
                 a.getId(), a.getName(), a.getAccountType().name(),

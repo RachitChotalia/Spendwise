@@ -11,9 +11,9 @@ import java.util.UUID;
 @Repository
 public interface CategoryRepository extends JpaRepository<Category, UUID> {
 
-    List<Category> findAllByUserIdOrderByNameAsc(UUID userId);
+    List<Category> findAllByUserIdAndArchivedFalseOrderByNameAsc(UUID userId);
 
-    Optional<Category> findByIdAndUserId(UUID id, UUID userId);
+    Optional<Category> findByIdAndUserIdAndArchivedFalse(UUID id, UUID userId);
 
-    boolean existsByUserIdAndName(UUID userId, String name);
+    boolean existsByUserIdAndNameAndArchivedFalse(UUID userId, String name);
 }

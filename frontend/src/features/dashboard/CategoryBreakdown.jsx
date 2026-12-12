@@ -6,7 +6,7 @@ import { formatINRCompact } from '@/lib/utils';
 export default function CategoryBreakdown() {
   const { data, isLoading } = useCategoryBreakdown();
 
-  const stripeColors = ['#000000', '#00d97e', '#00d4ff', '#ffb800', '#000000'];
+  const stripeColors = ['#2B2644', '#7C6FE0', '#B9AEF7', '#00d97e', '#111111'];
   
   const chartData = data?.map((item, index) => ({
     ...item,

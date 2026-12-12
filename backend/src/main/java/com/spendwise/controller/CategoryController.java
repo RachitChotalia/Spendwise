@@ -21,9 +21,6 @@ public class CategoryController {
 
     private final CategoryService categoryService;
 
-    /**
-     * List all categories for the authenticated user.
-     */
     @GetMapping
     public ResponseEntity<List<CategoryDto>> listCategories(
             @AuthenticationPrincipal UUID userId) {
@@ -35,9 +32,6 @@ public class CategoryController {
         return ResponseEntity.ok(dtos);
     }
 
-    /**
-     * Create a new custom category.
-     */
     @PostMapping
     public ResponseEntity<CategoryDto> createCategory(
             @AuthenticationPrincipal UUID userId,
@@ -46,6 +40,15 @@ public class CategoryController {
         Category category = categoryService.createCategory(
                 userId, request.name(), request.icon(), request.color());
         return ResponseEntity.status(HttpStatus.CREATED).body(toDto(category));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteCategory(
+            @AuthenticationPrincipal UUID userId,
+            @PathVariable UUID id) {
+
+        categoryService.deleteCategory(userId, id);
+        return ResponseEntity.noContent().build();
     }
 
     private static CategoryDto toDto(Category c) {

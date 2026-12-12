@@ -5,27 +5,30 @@ import com.spendwise.exception.ResourceNotFoundException;
 import com.spendwise.exception.UnbalancedEntryException;
 import com.spendwise.model.dto.TransactionRequest;
 import com.spendwise.model.dto.TransactionResponse;
+import com.spendwise.model.dto.TransferRequest;
 import com.spendwise.model.entity.*;
-import com.spendwise.repository.AccountRepository;
-import com.spendwise.repository.CategoryRepository;
-import com.spendwise.repository.JournalEntryRepository;
-import com.spendwise.repository.UserRepository;
+import com.spendwise.repository.*;
 import com.spendwise.util.CurrencyUtils;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.UUID;
+import java.util.*;
 
 /**
  * Core transaction service.
- * Creates double-entry journal entries with idempotency protection.
+ * Creates and reverses double-entry journal entries with idempotency protection.
  */
 @Service
 @RequiredArgsConstructor
@@ -33,46 +36,28 @@ import java.util.UUID;
 public class TransactionService {
 
     private final JournalEntryRepository journalEntryRepository;
+    private final JournalReversalRepository journalReversalRepository;
     private final AccountRepository accountRepository;
     private final CategoryRepository categoryRepository;
     private final UserRepository userRepository;
     private final IdempotencyService idempotencyService;
 
-    /**
-     * Creates a new double-entry journal entry.
-     * <p>
-     * Validates that:
-     * <ul>
-     *   <li>The idempotency key has not been used before</li>
-     *   <li>The sum of all line amounts equals zero</li>
-     *   <li>All referenced accounts belong to the user</li>
-     * </ul>
-     * The deferred database constraint trigger also validates balance at commit.
-     *
-     * @param userId         the authenticated user's UUID
-     * @param request        the transaction request
-     * @param idempotencyKey the client-supplied idempotency key
-     * @return the created transaction response
-     */
     @Transactional
     public TransactionResponse createTransaction(UUID userId, TransactionRequest request, String idempotencyKey) {
-        // 1. Idempotency check
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
             if (!idempotencyService.tryAcquire(idempotencyKey)) {
-                // Check if there's a completed result
                 String status = idempotencyService.getStatus(idempotencyKey);
                 if (status != null && status.startsWith("COMPLETED:")) {
                     String existingId = status.substring("COMPLETED:".length());
                     JournalEntry existing = journalEntryRepository.findById(UUID.fromString(existingId))
                             .orElseThrow(() -> new ResourceNotFoundException("JournalEntry", "id", existingId));
-                    return mapToResponse(existing);
+                    return mapToResponse(existing, Map.of(), Map.of());
                 }
                 throw new DuplicateRequestException(
                         "Request with idempotency key '" + idempotencyKey + "' is already being processed");
             }
         }
 
-        // 2. Application-level balance validation (fail fast before hitting DB)
         BigDecimal sum = request.lines().stream()
                 .map(TransactionRequest.LineItem::amount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -82,18 +67,15 @@ public class TransactionService {
                     "Journal entry lines must sum to zero, but sum is: " + sum);
         }
 
-        // 3. Resolve user
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
 
-        // 4. Resolve optional category
         Category category = null;
         if (request.categoryId() != null) {
-            category = categoryRepository.findByIdAndUserId(request.categoryId(), userId)
+            category = categoryRepository.findByIdAndUserIdAndArchivedFalse(request.categoryId(), userId)
                     .orElseThrow(() -> new ResourceNotFoundException("Category", "id", request.categoryId()));
         }
 
-        // 5. Build journal entry
         JournalEntry entry = JournalEntry.builder()
                 .user(user)
                 .idempotencyKey(idempotencyKey)
@@ -102,12 +84,10 @@ public class TransactionService {
                 .category(category)
                 .build();
 
-        // 6. Build journal lines
         for (TransactionRequest.LineItem lineItem : request.lines()) {
             Account account = accountRepository.findById(lineItem.accountId())
                     .orElseThrow(() -> new ResourceNotFoundException("Account", "id", lineItem.accountId()));
 
-            // Ensure the account belongs to this user
             if (!account.getUser().getId().equals(userId)) {
                 throw new IllegalArgumentException("Account " + lineItem.accountId() + " does not belong to user");
             }
@@ -120,50 +100,212 @@ public class TransactionService {
             entry.addLine(line);
         }
 
-        // 7. Persist (deferred constraint trigger validates balance at commit)
         entry = journalEntryRepository.save(entry);
         log.info("Created journal entry {} with {} lines for user {}",
                 entry.getId(), entry.getLines().size(), userId);
 
-        // 8. Mark idempotency key as completed
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
             idempotencyService.markCompleted(idempotencyKey, entry.getId().toString());
         }
 
-        return mapToResponse(entry);
+        return mapToResponse(entry, Map.of(), Map.of());
     }
 
     /**
-     * Retrieves a paginated list of transactions for a user.
-     *
-     * @param userId the authenticated user's UUID
-     * @param page   zero-based page number
-     * @param size   page size
-     * @return page of transaction responses
+     * Transfers funds between two user accounts using a balanced double-entry posting.
      */
+    @Transactional
+    public TransactionResponse transferFunds(UUID userId, TransferRequest request, String idempotencyKey) {
+        if (request.fromAccountId().equals(request.toAccountId())) {
+            throw new IllegalArgumentException("Source and destination accounts must be different");
+        }
+
+        Account fromAccount = accountRepository.findById(request.fromAccountId())
+                .orElseThrow(() -> new ResourceNotFoundException("Account", "id", request.fromAccountId()));
+        Account toAccount = accountRepository.findById(request.toAccountId())
+                .orElseThrow(() -> new ResourceNotFoundException("Account", "id", request.toAccountId()));
+
+        if (!fromAccount.getUser().getId().equals(userId) || !toAccount.getUser().getId().equals(userId)) {
+            throw new IllegalArgumentException("Accounts must belong to the authenticated user");
+        }
+
+        String desc = (request.description() != null && !request.description().isBlank())
+                ? request.description()
+                : "Transfer: " + fromAccount.getName() + " → " + toAccount.getName();
+
+        TransactionRequest txRequest = new TransactionRequest(
+                desc,
+                request.entryDate() != null ? request.entryDate() : LocalDate.now(),
+                null,
+                List.of(
+                        new TransactionRequest.LineItem(toAccount.getId(), request.amount()),
+                        new TransactionRequest.LineItem(fromAccount.getId(), request.amount().negate())
+                )
+        );
+
+        return createTransaction(userId, txRequest, idempotencyKey);
+    }
+
+    /**
+     * Reverses (voids) an immutable transaction by creating an offsetting contra-entry
+     * with negated line amounts and recording the reversal pair.
+     */
+    @Transactional
+    public TransactionResponse reverseTransaction(UUID userId, UUID entryId, String reason) {
+        JournalEntry original = journalEntryRepository.findByIdAndUserId(entryId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("JournalEntry", "id", entryId));
+
+        if (journalReversalRepository.existsByOriginalEntryId(entryId)) {
+            throw new IllegalArgumentException("Transaction has already been reversed");
+        }
+        if (journalReversalRepository.existsByReversalEntryId(entryId)) {
+            throw new IllegalArgumentException("Reversal entries cannot themselves be reversed");
+        }
+
+        String rawDesc = "[Reversed] " + original.getDescription();
+        String reversalDesc = rawDesc.length() > 500 ? rawDesc.substring(0, 500) : rawDesc;
+
+        JournalEntry reversal = JournalEntry.builder()
+                .user(original.getUser())
+                .idempotencyKey("rev:" + entryId)
+                .description(reversalDesc)
+                .entryDate(original.getEntryDate())
+                .category(original.getCategory())
+                .build();
+
+        for (JournalLine line : original.getLines()) {
+            reversal.addLine(JournalLine.builder()
+                    .account(line.getAccount())
+                    .amount(line.getAmount().negate())
+                    .build());
+        }
+
+        reversal = journalEntryRepository.save(reversal);
+
+        JournalReversal record = JournalReversal.builder()
+                .user(original.getUser())
+                .originalEntry(original)
+                .reversalEntry(reversal)
+                .reason(reason != null && !reason.isBlank() ? reason : "Removed by user")
+                .build();
+        journalReversalRepository.save(record);
+
+        log.info("Reversed journal entry {} via contra-entry {} for user {}",
+                entryId, reversal.getId(), userId);
+
+        Map<UUID, UUID> reversedMap = Map.of(original.getId(), reversal.getId());
+        Map<UUID, UUID> reversalOfMap = Map.of(reversal.getId(), original.getId());
+        return mapToResponse(reversal, reversedMap, reversalOfMap);
+    }
+
     @Transactional(readOnly = true)
-    public Page<TransactionResponse> getTransactions(UUID userId, int page, int size) {
-        Pageable pageable = PageRequest.of(page, size);
-        return journalEntryRepository
-                .findAllByUserIdOrderByEntryDateDescCreatedAtDesc(userId, pageable)
-                .map(this::mapToResponse);
+    public Page<TransactionResponse> getTransactions(
+            UUID userId,
+            int page,
+            int size,
+            String categoryId,
+            String type,
+            LocalDate startDate,
+            LocalDate endDate,
+            boolean includeReversed) {
+
+        Pageable pageable = PageRequest.of(
+                page, size,
+                Sort.by(Sort.Direction.DESC, "entryDate").and(Sort.by(Sort.Direction.DESC, "createdAt"))
+        );
+
+        Specification<JournalEntry> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("user").get("id"), userId));
+
+            if (!includeReversed) {
+                Subquery<UUID> revSub = query.subquery(UUID.class);
+                Root<JournalReversal> jr = revSub.from(JournalReversal.class);
+                revSub.select(jr.get("id"));
+                revSub.where(cb.or(
+                        cb.equal(jr.get("originalEntry").get("id"), root.get("id")),
+                        cb.equal(jr.get("reversalEntry").get("id"), root.get("id"))
+                ));
+                predicates.add(cb.not(cb.exists(revSub)));
+            }
+
+            if (categoryId != null && !categoryId.isBlank() && !"ALL".equalsIgnoreCase(categoryId)) {
+                try {
+                    UUID catUuid = UUID.fromString(categoryId);
+                    predicates.add(cb.equal(root.get("category").get("id"), catUuid));
+                } catch (IllegalArgumentException ignored) {
+                    // Ignore non-UUID filter values safely
+                }
+            }
+
+            if (startDate != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("entryDate"), startDate));
+            }
+            if (endDate != null) {
+                predicates.add(cb.lessThanOrEqualTo(root.get("entryDate"), endDate));
+            }
+
+            if (type != null && !type.isBlank() && !"ALL".equalsIgnoreCase(type)) {
+                String normalizedType = type.toUpperCase();
+                if ("INCOME".equals(normalizedType) || "EXPENSE".equals(normalizedType)) {
+                    Subquery<UUID> typeSub = query.subquery(UUID.class);
+                    Root<JournalLine> jl = typeSub.from(JournalLine.class);
+                    typeSub.select(jl.get("id"));
+                    typeSub.where(
+                            cb.equal(jl.get("journalEntry").get("id"), root.get("id")),
+                            cb.equal(jl.get("account").get("accountType"), AccountType.valueOf(normalizedType))
+                    );
+                    predicates.add(cb.exists(typeSub));
+                } else if ("TRANSFER".equals(normalizedType)) {
+                    Subquery<UUID> ieSub = query.subquery(UUID.class);
+                    Root<JournalLine> jl = ieSub.from(JournalLine.class);
+                    ieSub.select(jl.get("id"));
+                    ieSub.where(
+                            cb.equal(jl.get("journalEntry").get("id"), root.get("id")),
+                            jl.get("account").get("accountType").in(AccountType.INCOME, AccountType.EXPENSE)
+                    );
+                    predicates.add(cb.not(cb.exists(ieSub)));
+                }
+            }
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        List<JournalReversal> reversals = journalReversalRepository.findAllByUserId(userId);
+        Map<UUID, UUID> reversedMap = new HashMap<>();
+        Map<UUID, UUID> reversalOfMap = new HashMap<>();
+        for (JournalReversal jr : reversals) {
+            reversedMap.put(jr.getOriginalEntry().getId(), jr.getReversalEntry().getId());
+            reversalOfMap.put(jr.getReversalEntry().getId(), jr.getOriginalEntry().getId());
+        }
+
+        return journalEntryRepository.findAll(spec, pageable)
+                .map(entry -> mapToResponse(entry, reversedMap, reversalOfMap));
     }
 
-    /**
-     * Retrieves a single transaction by ID.
-     *
-     * @param userId the authenticated user's UUID
-     * @param entryId the journal entry UUID
-     * @return the transaction response
-     */
     @Transactional(readOnly = true)
     public TransactionResponse getTransaction(UUID userId, UUID entryId) {
         JournalEntry entry = journalEntryRepository.findByIdAndUserId(entryId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("JournalEntry", "id", entryId));
-        return mapToResponse(entry);
+
+        Map<UUID, UUID> reversedMap = new HashMap<>();
+        Map<UUID, UUID> reversalOfMap = new HashMap<>();
+        journalReversalRepository.findByOriginalEntryId(entryId)
+                .ifPresent(jr -> reversedMap.put(entryId, jr.getReversalEntry().getId()));
+        if (journalReversalRepository.existsByReversalEntryId(entryId)) {
+            journalReversalRepository.findAllByUserId(userId).stream()
+                    .filter(jr -> jr.getReversalEntry().getId().equals(entryId))
+                    .findFirst()
+                    .ifPresent(jr -> reversalOfMap.put(entryId, jr.getOriginalEntry().getId()));
+        }
+
+        return mapToResponse(entry, reversedMap, reversalOfMap);
     }
 
-    private TransactionResponse mapToResponse(JournalEntry entry) {
+    private TransactionResponse mapToResponse(
+            JournalEntry entry,
+            Map<UUID, UUID> reversedMap,
+            Map<UUID, UUID> reversalOfMap) {
         var lineResponses = entry.getLines().stream()
                 .map(line -> new TransactionResponse.LineItemResponse(
                         line.getId(),
@@ -175,6 +317,10 @@ public class TransactionService {
                 ))
                 .toList();
 
+        boolean isReversed = reversedMap.containsKey(entry.getId());
+        boolean isReversal = reversalOfMap.containsKey(entry.getId());
+        UUID linkedId = isReversed ? reversedMap.get(entry.getId()) : reversalOfMap.get(entry.getId());
+
         return new TransactionResponse(
                 entry.getId(),
                 entry.getDescription(),
@@ -182,6 +328,9 @@ public class TransactionService {
                 entry.getCategory() != null ? entry.getCategory().getName() : null,
                 entry.getCategory() != null ? entry.getCategory().getId() : null,
                 entry.getCreatedAt(),
+                isReversed,
+                isReversal,
+                linkedId,
                 lineResponses
         );
     }

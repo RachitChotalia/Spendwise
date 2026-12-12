@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -8,67 +8,90 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { toast } from 'sonner';
 import { Plus } from 'lucide-react';
 import { useCategories } from '@/hooks/useCategories';
+import { useAccounts } from '@/hooks/useAccounts';
 import { useCreateTransaction } from '@/hooks/useTransactions';
-import { api } from '@/lib/api';
 
 export default function AddTransactionDialog() {
   const [open, setOpen] = useState(false);
   const { data: categories } = useCategories();
+  const { data: accounts } = useAccounts();
   const createTx = useCreateTransaction();
-  
+
   const { register, handleSubmit, reset, setValue, watch } = useForm({
     defaultValues: {
       type: 'EXPENSE',
       amount: '',
       description: '',
       categoryId: '',
+      accountId: '',
       entryDate: new Date().toISOString().split('T')[0],
-    }
+    },
   });
-  
+
   const type = watch('type');
-  
-  const filteredCategories = categories || [];
+  const selectedAccountId = watch('accountId');
+  const selectedCategoryId = watch('categoryId');
+
+  const paymentAccounts = (accounts || []).filter(
+    (a) => a.accountType === 'ASSET' || a.accountType === 'LIABILITY'
+  );
+
+  useEffect(() => {
+    if (paymentAccounts.length > 0 && !selectedAccountId) {
+      const def = paymentAccounts.find((a) => a.isDefault) || paymentAccounts[0];
+      setValue('accountId', def.id);
+    }
+  }, [paymentAccounts, selectedAccountId, setValue]);
 
   const onSubmit = async (data) => {
     try {
-      // Fetch accounts to build double-entry lines
-      const { data: accounts } = await api.get('/accounts');
-      
-      const defaultAsset = accounts.find(a => a.accountType === 'ASSET' && a.isDefault) || accounts.find(a => a.accountType === 'ASSET');
-      const defaultExpense = accounts.find(a => a.accountType === 'EXPENSE');
-      const defaultIncome = accounts.find(a => a.accountType === 'INCOME');
+      const allAccounts = accounts || [];
+      const chosenPaymentAccount =
+        allAccounts.find((a) => a.id === data.accountId) ||
+        allAccounts.find((a) => a.accountType === 'ASSET' && a.isDefault) ||
+        allAccounts.find((a) => a.accountType === 'ASSET');
+      const defaultExpense = allAccounts.find((a) => a.accountType === 'EXPENSE');
+      const defaultIncome = allAccounts.find((a) => a.accountType === 'INCOME');
 
-      if (!defaultAsset || (!defaultExpense && data.type === 'EXPENSE') || (!defaultIncome && data.type === 'INCOME')) {
-        toast.error('Failed to find required accounts for double-entry');
+      if (!chosenPaymentAccount || (!defaultExpense && data.type === 'EXPENSE') || (!defaultIncome && data.type === 'INCOME')) {
+        toast.error('Required double-entry accounts were not found');
         return;
       }
 
       const amount = parseFloat(data.amount);
-      const lines = [];
-
-      if (data.type === 'EXPENSE') {
-        // Debit Expense, Credit Asset (Cash decreases)
-        lines.push({ accountId: defaultExpense.id, amount: amount });
-        lines.push({ accountId: defaultAsset.id, amount: -amount });
-      } else {
-        // Debit Asset (Cash increases), Credit Income
-        lines.push({ accountId: defaultAsset.id, amount: amount });
-        lines.push({ accountId: defaultIncome.id, amount: -amount });
+      if (isNaN(amount) || amount <= 0) {
+        toast.error('Please enter a valid positive amount');
+        return;
       }
 
-      const payload = {
+      const lines =
+        data.type === 'EXPENSE'
+          ? [
+              { accountId: defaultExpense.id, amount },
+              { accountId: chosenPaymentAccount.id, amount: -amount },
+            ]
+          : [
+              { accountId: chosenPaymentAccount.id, amount },
+              { accountId: defaultIncome.id, amount: -amount },
+            ];
+
+      await createTx.mutateAsync({
         description: data.description,
         entryDate: data.entryDate,
-        categoryId: data.categoryId,
-        lines: lines
-      };
+        categoryId: data.categoryId || null,
+        lines,
+      });
 
-      await createTx.mutateAsync(payload);
-      
-      toast.success('Transaction added successfully');
+      toast.success('Transaction recorded on ledger');
       setOpen(false);
-      reset();
+      reset({
+        type: 'EXPENSE',
+        amount: '',
+        description: '',
+        categoryId: '',
+        accountId: chosenPaymentAccount.id,
+        entryDate: new Date().toISOString().split('T')[0],
+      });
     } catch (error) {
       toast.error('Failed to add transaction: ' + (error.response?.data?.message || error.message));
     }
@@ -77,70 +100,136 @@ export default function AddTransactionDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button className="bg-primary hover:bg-primary/90 glow-sm">
-          <Plus className="mr-2 h-4 w-4" /> Add Transaction
-        </Button>
+        <button className="halo-button flex items-center px-5 h-10 text-[14px] cursor-pointer">
+          <Plus className="mr-1.5 h-4 w-4" /> Add transaction
+        </button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[425px] glass-strong border-border/50">
+      <DialogContent className="sm:max-w-[440px] bg-white border border-[#E5E5E5] rounded-2xl">
         <DialogHeader>
-          <DialogTitle>Add Transaction</DialogTitle>
-          <DialogDescription>
-            Enter the details of your transaction.
+          <DialogTitle className="text-[#000000] text-xl font-semibold">Record Transaction</DialogTitle>
+          <DialogDescription className="text-[rgba(0,0,0,0.7)]">
+            Creates an immutable, balanced double-entry journal posting.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 pt-4">
-          <div className="grid grid-cols-2 gap-4">
-            <Button 
-              type="button" 
-              variant={type === 'EXPENSE' ? 'default' : 'outline'}
-              className={type === 'EXPENSE' ? 'bg-rose-500 hover:bg-rose-600' : ''}
-              onClick={() => { setValue('type', 'EXPENSE'); setValue('categoryId', ''); }}
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 pt-2">
+          <div className="grid grid-cols-2 gap-2 p-1 bg-[#F5F5F5] rounded-full">
+            <button
+              type="button"
+              className={`h-9 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+                type === 'EXPENSE' ? 'bg-black text-white' : 'text-black/70 hover:text-black'
+              }`}
+              onClick={() => {
+                setValue('type', 'EXPENSE');
+                setValue('categoryId', '');
+              }}
             >
               Expense
-            </Button>
-            <Button 
-              type="button" 
-              variant={type === 'INCOME' ? 'default' : 'outline'}
-              className={type === 'INCOME' ? 'bg-emerald-500 hover:bg-emerald-600' : ''}
-              onClick={() => { setValue('type', 'INCOME'); setValue('categoryId', ''); }}
+            </button>
+            <button
+              type="button"
+              className={`h-9 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+                type === 'INCOME' ? 'bg-[#00d97e] text-black font-semibold' : 'text-black/70 hover:text-black'
+              }`}
+              onClick={() => {
+                setValue('type', 'INCOME');
+                setValue('categoryId', '');
+              }}
             >
               Income
-            </Button>
+            </button>
           </div>
-          
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="amount" className="text-black/70 text-xs font-semibold uppercase tracking-wider">
+                Amount (₹)
+              </Label>
+              <Input
+                id="amount"
+                type="number"
+                step="0.01"
+                min="0.01"
+                placeholder="0.00"
+                required
+                {...register('amount')}
+                className="h-10 border-[#E5E5E5] focus-visible:ring-black text-black font-mono"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="entryDate" className="text-black/70 text-xs font-semibold uppercase tracking-wider">
+                Date
+              </Label>
+              <Input
+                id="entryDate"
+                type="date"
+                required
+                {...register('entryDate')}
+                className="h-10 border-[#E5E5E5] focus-visible:ring-black text-black"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label className="text-black/70 text-xs font-semibold uppercase tracking-wider">
+                {type === 'EXPENSE' ? 'Paid From' : 'Deposited Into'}
+              </Label>
+              <Select value={selectedAccountId} onValueChange={(val) => setValue('accountId', val)}>
+                <SelectTrigger className="h-10 border-[#E5E5E5] focus:ring-black text-black">
+                  <SelectValue placeholder="Select account" />
+                </SelectTrigger>
+                <SelectContent>
+                  {paymentAccounts.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>
+                      {a.name} ({a.accountType === 'LIABILITY' ? 'Credit' : 'Asset'})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-black/70 text-xs font-semibold uppercase tracking-wider">Category</Label>
+              <Select value={selectedCategoryId} onValueChange={(val) => setValue('categoryId', val)}>
+                <SelectTrigger className="h-10 border-[#E5E5E5] focus:ring-black text-black">
+                  <SelectValue placeholder="Select category" />
+                </SelectTrigger>
+                <SelectContent>
+                  {(categories || []).map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
           <div className="space-y-2">
-            <Label htmlFor="amount">Amount (₹)</Label>
-            <Input id="amount" type="number" step="0.01" required {...register('amount')} className="bg-background/50" />
+            <Label htmlFor="description" className="text-black/70 text-xs font-semibold uppercase tracking-wider">
+              Description
+            </Label>
+            <Input
+              id="description"
+              placeholder="e.g., Groceries at Nature's Basket"
+              required
+              {...register('description')}
+              className="h-10 border-[#E5E5E5] focus-visible:ring-black text-black"
+            />
           </div>
-          
-          <div className="space-y-2">
-            <Label htmlFor="category">Category</Label>
-            <Select onValueChange={(val) => setValue('categoryId', val)} required value={watch('categoryId')}>
-              <SelectTrigger className="bg-background/50">
-                <SelectValue placeholder="Select category" />
-              </SelectTrigger>
-              <SelectContent>
-                {filteredCategories.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          
-          <div className="space-y-2">
-            <Label htmlFor="description">Description</Label>
-            <Input id="description" required {...register('description')} className="bg-background/50" />
-          </div>
-          
-          <div className="space-y-2">
-            <Label htmlFor="entryDate">Date</Label>
-            <Input id="entryDate" type="date" required {...register('entryDate')} className="bg-background/50" />
-          </div>
-          
+
           <DialogFooter className="pt-4">
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" disabled={createTx.isPending}>
-              {createTx.isPending ? 'Saving...' : 'Save'}
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOpen(false)}
+              className="rounded-full h-10 border-[#E5E5E5] text-black hover:bg-[#F5F5F5]"
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={createTx.isPending} className="halo-button h-10">
+              {createTx.isPending ? 'Posting...' : 'Post Entry'}
             </Button>
           </DialogFooter>
         </form>

@@ -9,7 +9,7 @@ export default function SpendingTrendChart() {
   const chartConfig = {
     amount: {
       label: 'Spending',
-      color: '#000000', // Stripe Blurple
+      color: '#5E52B2',
     },
   };
 
@@ -28,8 +28,8 @@ export default function SpendingTrendChart() {
               <AreaChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorAmount" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#000000" stopOpacity={0.2} />
-                    <stop offset="95%" stopColor="#000000" stopOpacity={0} />
+                    <stop offset="5%" stopColor="#8B7FE8" stopOpacity={0.28} />
+                    <stop offset="95%" stopColor="#8B7FE8" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5E5" />
@@ -61,8 +61,8 @@ export default function SpendingTrendChart() {
                 <Area
                   type="monotone"
                   dataKey="amount"
-                  stroke="#000000"
-                  strokeWidth={2}
+                  stroke="#5E52B2"
+                  strokeWidth={2.25}
                   fillOpacity={1}
                   fill="url(#colorAmount)"
                   animationDuration={1000}
