@@ -12,7 +12,7 @@ spring:
 
   # PostgreSQL datasource
   datasource:
-    url: jdbc:postgresql://localhost:5432/spendwise
+    url: jdbc:postgresql://localhost:5432/spendwise?reWriteBatchedInserts=true
     username: spendwise
     password: spendwise
     driver-class-name: org.postgresql.Driver

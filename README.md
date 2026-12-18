@@ -12,7 +12,7 @@ A full-stack personal finance application built with **Java 21**, **Spring Boot*
 - **Redis Idempotency** — Atomic Lua-script-based idempotency keys prevent duplicate transactions under high concurrency.
 - **Java Virtual Threads** — Leverages Project Loom for high-throughput request handling without thread pool exhaustion.
 - **INR Localization** — Full Indian Rupee formatting with proper grouping (₹1,00,00,000) on both backend (ICU4J) and frontend (Intl.NumberFormat).
-- **Optimized Persistence** — HikariCP connection pool tuning and Hibernate batch writes reduce transaction-commit latency by ~28%.
+- **Optimized Persistence** — Fixed-size HikariCP connection pool (`20`), `open-in-view: false`, batched `findAllById` account lookups, and Hibernate batch inserts with PostgreSQL `reWriteBatchedInserts=true` (sustaining ~950–1,080 tx/s at ~27–31 ms avg latency locally).
 
 ---
 

@@ -84,12 +84,23 @@ public class TransactionService {
                 .category(category)
                 .build();
 
+        Set<UUID> requestedAccountIds = new LinkedHashSet<>();
         for (TransactionRequest.LineItem lineItem : request.lines()) {
-            Account account = accountRepository.findById(lineItem.accountId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Account", "id", lineItem.accountId()));
+            requestedAccountIds.add(lineItem.accountId());
+        }
 
+        Map<UUID, Account> accountsById = new HashMap<>();
+        for (Account account : accountRepository.findAllById(requestedAccountIds)) {
             if (!account.getUser().getId().equals(userId)) {
-                throw new IllegalArgumentException("Account " + lineItem.accountId() + " does not belong to user");
+                throw new IllegalArgumentException("Account " + account.getId() + " does not belong to user");
+            }
+            accountsById.put(account.getId(), account);
+        }
+
+        for (TransactionRequest.LineItem lineItem : request.lines()) {
+            Account account = accountsById.get(lineItem.accountId());
+            if (account == null) {
+                throw new ResourceNotFoundException("Account", "id", lineItem.accountId());
             }
 
             JournalLine line = JournalLine.builder()
